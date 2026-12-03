@@ -34,11 +34,11 @@
     <li>
       <a href="#about-the-project">About The Project</a>
       <ul>
-        <li><a href="#how-it-fits-together">How It Fits Together</a></li>
         <li><a href="#what-it-does">What It Does</a></li>
         <li><a href="#built-with">Built With</a></li>
       </ul>
     </li>
+    <li><a href="#architecture">Architecture</a></li>
     <li>
       <a href="#getting-started">Getting Started</a>
       <ul>
@@ -48,7 +48,13 @@
       </ul>
     </li>
     <li><a href="#usage">Usage</a></li>
-    <li><a href="#configuration">Configuration</a></li>
+    <li>
+      <a href="#configuration">Configuration</a>
+      <ul>
+        <li><a href="#working-as-a-team">Working As A Team</a></li>
+        <li><a href="#accounts-and-keys">Accounts And Keys</a></li>
+      </ul>
+    </li>
     <li><a href="#roadmap">Roadmap</a></li>
     <li><a href="#contributing">Contributing</a></li>
     <li><a href="#license">License</a></li>
@@ -73,28 +79,6 @@ everyone joins. Either way, agents run through the harnesses you already use
 (Claude Code, Codex, Cursor and others) with your own logins or keys, and
 nothing goes through a hosted service you did not set up.
 
-### How It Fits Together
-
-The app is an Electron window around a local server. The server runs as a child
-process on Electron's own Node, so heavy work (agent runs, git, dev servers)
-never stalls the window, and it shuts down cleanly with the app.
-
-A few choices are worth knowing about:
-
-- **Event sourced.** Every change is an event in a SQLite database; the board,
-  docs, chats, and canvases are projections of it. History, undo, and live
-  updates all come from the same log.
-- **One branch per piece of work.** Each workspace is a git worktree on its own
-  branch, so several agents and people can work at once without stepping on
-  each other. A workspace you create brings along the project folder's
-  uncommitted work; an agent's starts from the last commit.
-- **Canvases are source.** A canvas is a `*.canvas.tsx` file in your repo that
-  lays out frames rendering your real components and routes. Restyling an
-  element on the canvas writes the change back to the component's source.
-- **Agents see the same tools you do.** Board, docs, canvas, git, browser, and
-  Slack tools are served over MCP, so outside agents can connect too, with a
-  personal token or OAuth.
-
 ### What It Does
 
 - An issue board with stages, sign-off stages that agents cannot move work
@@ -112,6 +96,8 @@ A few choices are worth knowing about:
 - Teams: members and roles, invites, share links, several organizations, and
   remote computers that connect to a hub.
 
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
 ### Built With
 
 - Electron 44
@@ -120,6 +106,133 @@ A few choices are worth knowing about:
 - TipTap 3 and Yjs for docs, CodeMirror 6 for code, xterm.js for terminals
 - The Claude Agent SDK, and the Agent Client Protocol for other harnesses
 - Vitest for tests, electron-builder for installers
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+<!-- ARCHITECTURE -->
+## Architecture
+
+The app is an Electron window around a Cadence server. The server runs as a
+child process on Electron's own Node, so heavy work (agent runs, git, dev
+servers) never stalls the window, and it shuts down cleanly with the app. A team
+server is the same process run on its own (`npm start` or the Docker image), and
+a desktop app that joined one opens it instead of starting its own.
+
+A few choices are worth knowing about:
+
+- **Event sourced.** Every change is an event in a SQLite database; the board,
+  docs, chats, and canvases are projections of it. History, undo, and live
+  updates all come from the same log.
+- **One branch per piece of work.** Each workspace is a git worktree on its own
+  branch, so several agents and people can work at once without stepping on
+  each other. A workspace you create brings along the project folder's
+  uncommitted work; an agent's starts from the last commit.
+- **Canvases are source.** A canvas is a `*.canvas.tsx` file in your repo that
+  lays out frames rendering your real components and routes. Restyling an
+  element on the canvas writes the change back to the component's source.
+- **Agents see the same tools you do.** Board, docs, canvas, git, browser, and
+  Slack tools are served over MCP, so outside agents can connect too, with a
+  personal token or OAuth.
+
+```mermaid
+flowchart LR
+  subgraph Desktop["Desktop app (Electron)"]
+    Main["Electron main<br/><sub>picks the port, forks the server</sub>"]
+    Win["Window<br/><sub>React interface</sub>"]
+  end
+  Mate([Teammate in a browser])
+  Outside([Outside agent])
+  subgraph Server["Cadence server :4317"]
+    HTTP["Express + WebSockets<br/><sub>/api, /mcp, terminals, doc sync</sub>"]
+    Store["Event store<br/><sub>append, project, notify</sub>"]
+    Triggers["Triggers + scheduler<br/><sub>board events, cron, webhooks</sub>"]
+    Queue["Run queue<br/><sub>3 runs at once by default</sub>"]
+    Engine["Chat engine<br/><sub>sessions, checkpoints, budgets</sub>"]
+    WS["Workspaces<br/><sub>one worktree per branch</sub>"]
+  end
+  DB[("SQLite<br/><sub>cadence.db per organization</sub>")]
+  Repo[("Project repo<br/><sub>git worktrees</sub>")]
+  Harness(["Claude Code or an ACP harness"])
+  Ext(["GitHub, Slack, Linear"])
+
+  Main -- "fork, ready and shutdown over IPC" --> HTTP
+  Win -- "REST, WebSockets" --> HTTP
+  HTTP -- "web bundle, SSE /api/events" --> Win
+  Mate -. "share tunnel or team server" .-> HTTP
+  Outside -- "MCP with a token or OAuth" --> HTTP
+  HTTP -- "commands" --> Store
+  Store --> DB
+  Store -- "events after commit" --> Triggers
+  Triggers -- "RunQueued" --> Queue
+  Queue -- "workspace for the issue" --> WS
+  WS -- "git worktree add" --> Repo
+  Queue -- "one turn per run" --> Engine
+  Engine -- "prompt, board tools" --> Harness
+  Harness -- "edits, commands" --> Repo
+  Harness -- "tool calls become events" --> Store
+  Ext -. "webhooks, PR checks every 60 s, Slack messages" .-> Triggers
+```
+
+An agent picking up an issue it was assigned:
+
+```mermaid
+sequenceDiagram
+  participant U as Cadence interface
+  participant A as /api
+  participant E as Event store
+  participant T as Trigger engine
+  participant Q as Run queue
+  participant W as Workspaces
+  participant C as Chat engine
+  participant H as Harness
+
+  U->>A: assign an agent to an issue
+  A->>E: AssigneeAdded
+  E->>T: AssigneeAdded, after commit
+  T->>E: RunQueued, unless the agent caused it or hit 12 runs on the issue this hour
+  E->>Q: RunQueued
+  Q->>W: workspace for the issue
+  W-->>Q: git worktree on the issue's branch
+  Q->>E: RunStarted, RunAttached
+  Q->>C: runTurn with a prompt built from the run and the issue
+  C->>H: open a session in the worktree
+  H->>H: read, edit, run commands
+  H->>E: board tools, for example comment or move the issue
+  E-->>U: domain events over /api/events, streamed text over the bus
+  H-->>C: turn done, with cost and turn count
+  C-->>Q: outcome
+  Q->>E: RunSucceeded or RunFailed
+  Note over U,H: The run, its chat, and its branch stay open to review. A sign-off stage holds the issue for a person
+```
+
+Rules the server always applies:
+
+1. Every change is appended to the event log and projected into the read models
+   in one SQLite transaction. Listeners (triggers, the run queue, the scheduler,
+   event streams) hear about it only after the commit.
+2. An agent is never triggered by its own actions, and stops being triggered on
+   an issue or a Slack thread after 12 runs there in an hour.
+3. The run queue starts queued runs of enabled agents up to the concurrency
+   setting (3 by default). A run still marked running at startup is recorded as
+   failed, interrupted by a restart.
+4. Each run is a turn in the agent's chat inside the issue's workspace (or the
+   agent's home workspace), so people can open it, steer it, and continue it.
+5. Agents, both Cadence's and outside ones on an MCP token, cannot move an issue
+   out of a sign-off stage.
+
+Limits that matter:
+
+- Each organization has its own folder (database, secrets, worktrees) behind
+  the same HTTP server, so nothing crosses between them.
+- The server refuses to listen on a network address until an owner sign-in or
+  `CADENCE_API_TOKEN` is set. Terminals, the built-in browser, code
+  intelligence sockets, and remote computers are for the owner and admins only.
+- A browser that falls more than 4 MiB behind on the event stream is
+  disconnected. On reconnect it gets up to 500 missed events, or is told to
+  reload.
+- Sending a chat message is refused once the organization or the chat's agent
+  has used its monthly budget. Sessions run at most 200 turns by default and
+  close after 15 idle minutes; the next message resumes them.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -321,11 +434,11 @@ Project Link: [https://github.com/teddycitrus/cadence](https://github.com/teddyc
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
 <!-- MARKDOWN LINKS & BADGES -->
-[contributors-shield]: https://img.shields.io/github/contributors/teddycitrus/cadence.svg?style=for-the-badge
+[contributors-shield]: https://img.shields.io/github/contributors/teddycitrus/cadence.svg?style=for-the-badge&cacheSeconds=60
 [contributors-url]: https://github.com/teddycitrus/cadence/graphs/contributors
-[forks-shield]: https://img.shields.io/github/forks/teddycitrus/cadence.svg?style=for-the-badge
+[forks-shield]: https://img.shields.io/github/forks/teddycitrus/cadence.svg?style=for-the-badge&cacheSeconds=60
 [forks-url]: https://github.com/teddycitrus/cadence/network/members
-[stars-shield]: https://img.shields.io/github/stars/teddycitrus/cadence.svg?style=for-the-badge
+[stars-shield]: https://img.shields.io/github/stars/teddycitrus/cadence.svg?style=for-the-badge&cacheSeconds=60
 [stars-url]: https://github.com/teddycitrus/cadence/stargazers
-[issues-shield]: https://img.shields.io/github/issues/teddycitrus/cadence.svg?style=for-the-badge
+[issues-shield]: https://img.shields.io/github/issues/teddycitrus/cadence.svg?style=for-the-badge&cacheSeconds=60
 [issues-url]: https://github.com/teddycitrus/cadence/issues
