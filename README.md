@@ -7,6 +7,7 @@
 [![Forks][forks-shield]][forks-url]
 [![Stargazers][stars-shield]][stars-url]
 [![Issues][issues-shield]][issues-url]
+[![MIT License][license-shield]][license-url]
 
 </div>
 
@@ -422,7 +423,7 @@ server.
 <!-- LICENSE -->
 ## License
 
-No license file yet. Until one is added, all rights are reserved.
+Distributed under the MIT License. See `LICENSE` for more information.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -442,3 +443,5 @@ Project Link: [https://github.com/teddycitrus/cadence](https://github.com/teddyc
 [stars-url]: https://github.com/teddycitrus/cadence/stargazers
 [issues-shield]: https://img.shields.io/github/issues/teddycitrus/cadence.svg?style=for-the-badge&cacheSeconds=60
 [issues-url]: https://github.com/teddycitrus/cadence/issues
+[license-shield]: https://img.shields.io/github/license/teddycitrus/cadence.svg?style=for-the-badge&cacheSeconds=60
+[license-url]: https://github.com/teddycitrus/cadence/blob/main/LICENSE

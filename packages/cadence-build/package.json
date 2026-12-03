@@ -2,7 +2,7 @@
   "name": "cadence-build",
   "version": "0.1.0",
   "description": "Build plugins that let Cadence canvases map rendered elements back to source: a webpack/Turbopack loader for Next.js and a Babel plugin for Expo. They do nothing unless CADENCE=1.",
-  "license": "ISC",
+  "license": "MIT",
   "main": "stamp.cjs",
   "exports": {
     ".": "./stamp.cjs",

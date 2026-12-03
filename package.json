@@ -12,7 +12,7 @@
     "app": "npm run build && npm run build:desktop && electron .",
     "package": "npm run build && npm run build:desktop && electron-builder --config config/electron-builder.yml"
   },
-  "license": "ISC",
+  "license": "MIT",
   "type": "module",
   "main": "dist/desktop/main.cjs",
   "dependencies": {
